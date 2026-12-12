@@ -3,19 +3,47 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Peter's Password Generator</title>
+	<title>Password Generator</title>
 	<meta name="description" content="Client-side password generator. No dependencies, no network calls, everything generated in your browser.">
 	<meta name="color-scheme" content="dark light">
+	<link rel="icon" href="favicon.svg" type="image/svg+xml">
+	<link rel="alternate icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+	<link rel="apple-touch-icon" href="apple-touch-icon.png">
 	<link rel="stylesheet" href="styles.css">
+	<script>
+		/* Applied before first paint to avoid a flash of the wrong theme: a saved
+		   choice wins, otherwise the OS colour scheme decides. */
+		(function () {
+			var t = null;
+			try { t = localStorage.getItem('password-generator:theme'); } catch (e) { /* private mode: ignore */ }
+			var valid = ['amber', 'light', 'ocean', 'grape', 'terra', 'mint', 'rose', 'slate', 'sand'];
+			if (valid.indexOf(t) === -1) {
+				t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'amber';
+			}
+			document.documentElement.setAttribute('data-theme', t);
+		})();
+	</script>
 </head>
 <body>
 	<main class="shell">
+		<div class="themes" id="themes" role="group" aria-label="Colour theme">
+			<button type="button" class="theme-swatch" data-theme="amber" title="Amber" aria-label="Amber theme" aria-pressed="false"><span class="theme-swatch__dot" style="--a:#f6d365;--b:#2ae000"></span></button>
+			<button type="button" class="theme-swatch" data-theme="light" title="Light" aria-label="Light theme" aria-pressed="false"><span class="theme-swatch__dot" style="--a:#e0b13c;--b:#2ec117"></span></button>
+			<button type="button" class="theme-swatch" data-theme="ocean" title="Ocean" aria-label="Ocean theme" aria-pressed="false"><span class="theme-swatch__dot" style="--a:#60a5fa;--b:#2dd4bf"></span></button>
+			<button type="button" class="theme-swatch" data-theme="grape" title="Grape" aria-label="Grape theme" aria-pressed="false"><span class="theme-swatch__dot" style="--a:#c084fc;--b:#fb7185"></span></button>
+			<button type="button" class="theme-swatch" data-theme="terra" title="Terracotta" aria-label="Terracotta theme" aria-pressed="false"><span class="theme-swatch__dot" style="--a:#fb923c;--b:#a3e635"></span></button>
+			<button type="button" class="theme-swatch" data-theme="mint" title="Mint" aria-label="Mint theme" aria-pressed="false"><span class="theme-swatch__dot" style="--a:#34d399;--b:#a3e635"></span></button>
+			<button type="button" class="theme-swatch" data-theme="rose" title="Rose" aria-label="Rose theme" aria-pressed="false"><span class="theme-swatch__dot" style="--a:#fb7185;--b:#fbbf24"></span></button>
+			<button type="button" class="theme-swatch" data-theme="slate" title="Slate" aria-label="Slate theme" aria-pressed="false"><span class="theme-swatch__dot" style="--a:#94a3b8;--b:#e2e8f0"></span></button>
+			<button type="button" class="theme-swatch" data-theme="sand" title="Sand" aria-label="Sand theme" aria-pressed="false"><span class="theme-swatch__dot" style="--a:#d97706;--b:#2fa35b"></span></button>
+		</div>
+
 		<div class="card">
 
 			<header class="head">
 				<div class="head__text">
 					<h1 class="title">Password Generator</h1>
-					<p class="subtitle">Six strong passwords, generated locally with your browser's CSPRNG.</p>
+						<p class="subtitle">Seven strong passwords, generated locally with your browser's CSPRNG.</p>
 				</div>
 				<button type="button" class="btn btn--primary" id="regenerate" title="Regenerate everything (Space)">
 					<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -25,8 +53,8 @@
 
 			<section class="controls" aria-label="Password length">
 				<label class="controls__label" for="length-range">Length</label>
-				<input class="controls__range" type="range" id="length-range" min="8" max="256" step="1" value="63" aria-label="Password length slider">
-				<input class="controls__number" type="number" id="length-number" min="8" max="256" step="1" value="63" aria-label="Password length">
+				<input class="controls__range" type="range" id="length-range" min="8" max="256" step="1" value="18" aria-label="Password length slider">
+				<input class="controls__number" type="number" id="length-number" min="8" max="256" step="1" value="18" aria-label="Password length">
 				<p class="controls__meta" id="length-meta">&mdash; chars &middot; &mdash; bits</p>
 			</section>
 
@@ -75,6 +103,29 @@
 						</button>
 					</div>
 					<p class="row__entropy" data-entropy="alphaNumeric"></p>
+				</section>
+
+				<section class="row row--phrase" data-key="passphrase">
+					<div class="row__head">
+						<h2 class="row__title">Passphrase</h2>
+						<p class="row__set" id="passphrase-set">EFF word list &middot; lowercase, hyphenated</p>
+						<div class="wordcount" id="word-count" role="group" aria-label="Passphrase word count">
+							<button type="button" class="wordcount__btn" data-words="3" title="3 words" aria-label="3 words" aria-pressed="false">3</button>
+							<button type="button" class="wordcount__btn" data-words="4" title="4 words" aria-label="4 words" aria-pressed="false">4</button>
+							<button type="button" class="wordcount__btn" data-words="5" title="5 words" aria-label="5 words" aria-pressed="false">5</button>
+							<button type="button" class="wordcount__btn" data-words="6" title="6 words" aria-label="6 words" aria-pressed="false">6</button>
+							<button type="button" class="wordcount__btn" data-words="7" title="7 words" aria-label="7 words" aria-pressed="false">7</button>
+							<button type="button" class="wordcount__btn" data-words="8" title="8 words" aria-label="8 words" aria-pressed="false">8</button>
+						</div>
+					</div>
+					<div class="row__body">
+						<output class="value value--wrap" id="out-passphrase" tabindex="0" role="textbox" aria-readonly="true" aria-label="Passphrase" title="Click to select"></output>
+						<button type="button" class="btn btn--icon copy" data-key="passphrase" aria-label="Copy passphrase">
+							<svg class="icon icon--copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+							<svg class="icon icon--check" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5 9.5 18 20 6.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+						</button>
+					</div>
+					<p class="row__entropy" data-entropy="passphrase"></p>
 				</section>
 
 				<section class="row row--hex" data-key="hex32">
@@ -133,6 +184,7 @@
 
 	<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+	<script src="words.js"></script>
 	<script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+	<!-- Matches the default amber theme: bg glow colours f6d365 to 2ae000 on the
+	     bg tile 0b0f14. Keyhole cut out in the background colour.
+	     (No double hyphens allowed inside XML comments.) -->
+	<defs>
+		<linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0" stop-color="#f6d365"/>
+			<stop offset="1" stop-color="#2ae000"/>
+		</linearGradient>
+	</defs>
+	<rect width="64" height="64" rx="14" fill="url(#g)"/>
+	<g fill="#0b0f14">
+		<circle cx="32" cy="25" r="10"/>
+		<path d="M27 33 L23 50 h18 L37 33 Z"/>
+	</g>
+</svg>

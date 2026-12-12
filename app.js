@@ -1,40 +1,43 @@
-/* Peter's Password Generator — dependency-free client-side port of
- * PasswordGeneratorController::generate_password().
+/* Password Generator — dependency-free, entirely client-side.
  *
- * Improvements over the PHP original:
- *   - crypto.getRandomValues() instead of mt_rand(). That is the substantive
- *     fix: mt_rand is a Mersenne Twister seeded from ~31 bits of entropy, so a
- *     password stream it produced was predictable/reproducible. PHP's
- *     mt_rand(0, max) was itself unbiased, so the distribution does not change
- *     here — only the unpredictability does.
- *   - Rejection sampling (limit = 256 - 256 % setLength) keeps the draw
- *     uniform now that we sample bytes, where a plain `byte % setLength` would
- *     genuinely bias the first characters (for the 79-char set: 4/256 vs 3/256).
- *
- * Everything else keeps the original contract: same six outputs, same
- * character sets, same default length of 63, same fixed-length hex values,
- * and `?length=N` still works.
+ * Every value comes from crypto.getRandomValues(), and every draw uses
+ * rejection sampling instead of a plain modulo so no character, byte or word
+ * is more likely than its neighbours. The passphrase row draws from a word
+ * list rather than a character set, so it has its own word-count control.
  */
 (function () {
 	'use strict';
 
-	var DEFAULT_LENGTH = 63;
+	var DEFAULT_LENGTH = 18;
 	var MIN_LENGTH = 8;
 	var MAX_LENGTH = 256;
-	var STORAGE_KEY = 'pw.peterchen.com:length';
+	var STORAGE_KEY = 'password-generator:length';
+	var THEME_STORAGE_KEY = 'password-generator:theme';
+	var THEMES = ['amber', 'light', 'ocean', 'grape', 'terra', 'mint', 'rose', 'slate', 'sand'];
+	var LIGHT_SCHEME_QUERY = '(prefers-color-scheme: light)';
 
-	/* Same three sets as the PHP controller, character for character. */
+	/* Character sets for the three length-driven rows. */
 	var SETS = {
 		alphaNumericAmbiguous: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz{}[]()/\\\'"`~,;:.<>',
 		alphaNumericSymbols: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!@#$%^&*()_-+=',
 		alphaNumeric: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 	};
 
-	/* hex32/hex64/hex128 are byte counts, matching bin2hex(random_bytes(n/2)). */
+	/* Fixed-length rows; the values are byte counts. */
 	var HEX = { hex32: 16, hex64: 32, hex128: 64 };
 
+	/* Passphrase word list, served by words.js. Word count is independent of the
+	   character-length slider. */
+	var WORDS = window.PASSPHRASE_WORDS || [];
+	var WORDS_KEY = 'passphrase';
+	var WORD_SEPARATOR = '-';
+	var DEFAULT_WORDS = 6;
+	var MIN_WORDS = 3;
+	var MAX_WORDS = 8;
+	var WORD_STORAGE_KEY = 'password-generator:words';
+
 	var LENGTH_KEYS = ['alphaNumericAmbiguous', 'alphaNumericSymbols', 'alphaNumeric'];
-	var ALL_KEYS = LENGTH_KEYS.concat(['hex32', 'hex64', 'hex128']);
+	var ALL_KEYS = LENGTH_KEYS.concat(['hex32', 'hex64', 'hex128', WORDS_KEY]);
 
 	if (!window.crypto || !window.crypto.getRandomValues) {
 		document.getElementById('length-meta').textContent =
@@ -44,8 +47,8 @@
 
 	/* ---------------------------------------------------------------- crypto */
 
-	/* Read random 32-bit words from a pooled buffer so a 256-char password does
-	   not require 256 separate getRandomValues() calls. */
+	/* Random 32-bit words are read from a pooled buffer, so generating a long
+	   password costs one getRandomValues() call instead of one per character. */
 	var POOL_WORDS = 16384;
 	var pool = new Uint32Array(POOL_WORDS);
 	var poolIndex = POOL_WORDS;
@@ -58,8 +61,8 @@
 		return pool[poolIndex++];
 	}
 
-	/* Uniform integer in [0, max) via rejection sampling: values >= limit are
-	   discarded so every character keeps exactly the same probability. */
+	/* Uniform integer in [0, max) for max <= 256: values >= limit are discarded
+	   so every outcome keeps exactly the same probability. */
 	function randomIndex(max) {
 		var limit = 256 - (256 % max);
 		var value;
@@ -91,6 +94,25 @@
 		return out.join('');
 	}
 
+	/* Same idea for ranges wider than one byte (the word list): the rejection
+	   happens on the tail of the 32-bit range instead of the byte range. */
+	function randomListIndex(max) {
+		var limit = 0x100000000 - (0x100000000 % max);
+		var value;
+		do {
+			value = randomWord();
+		} while (value >= limit);
+		return value % max;
+	}
+
+	function generatePassphrase(count) {
+		var out = new Array(count);
+		for (var i = 0; i < count; i++) {
+			out[i] = WORDS[randomListIndex(WORDS.length)];
+		}
+		return out.join(WORD_SEPARATOR);
+	}
+
 	/* ----------------------------------------------------------------- state */
 
 	function clampLength(value) {
@@ -99,7 +121,7 @@
 		return Math.min(MAX_LENGTH, Math.max(MIN_LENGTH, n));
 	}
 
-	/* Old API contract: GET /?length=N. Query string wins over localStorage. */
+	/* The query string wins over localStorage. */
 	function initialLength() {
 		var fromQuery = new URLSearchParams(window.location.search).get('length');
 		if (fromQuery !== null && String(fromQuery).trim() !== '') {
@@ -114,13 +136,45 @@
 
 	var length = initialLength();
 
+	function clampWords(value) {
+		var n = parseInt(value, 10);
+		if (isNaN(n)) { return DEFAULT_WORDS; }
+		return Math.min(MAX_WORDS, Math.max(MIN_WORDS, n));
+	}
+
+	/* Same rule as the length. */
+	function initialWords() {
+		var fromQuery = new URLSearchParams(window.location.search).get('words');
+		if (fromQuery !== null && String(fromQuery).trim() !== '') {
+			return clampWords(fromQuery);
+		}
+		try {
+			var stored = window.localStorage.getItem(WORD_STORAGE_KEY);
+			if (stored !== null) { return clampWords(stored); }
+		} catch (e) { /* private mode: ignore */ }
+		return DEFAULT_WORDS;
+	}
+
+	var wordCount = initialWords();
+
+	/* Echo the current settings into the URL so a page can be shared, without
+	   adding history entries or re-requesting anything. */
+	function shareUrl() {
+		if (!window.history || !window.history.replaceState) { return; }
+		window.history.replaceState(
+			null, '',
+			window.location.pathname + '?length=' + length + '&words=' + wordCount
+		);
+	}
+
 	function rememberLength() {
 		try { window.localStorage.setItem(STORAGE_KEY, String(length)); } catch (e) { /* ignore */ }
-		/* Keep the URL shareable in the old `?length=N` form without adding history
-		   entries or re-requesting anything from the server. */
-		if (window.history && window.history.replaceState) {
-			window.history.replaceState(null, '', window.location.pathname + '?length=' + length);
-		}
+		shareUrl();
+	}
+
+	function rememberWords() {
+		try { window.localStorage.setItem(WORD_STORAGE_KEY, String(wordCount)); } catch (e) { /* ignore */ }
+		shareUrl();
 	}
 
 	/* -------------------------------------------------------------- rendering */
@@ -135,7 +189,15 @@
 	var rangeInput = document.getElementById('length-range');
 	var numberInput = document.getElementById('length-number');
 	var lengthMeta = document.getElementById('length-meta');
+	var wordCountGroup = document.getElementById('word-count');
+	var wordCountButtons = Array.prototype.slice.call(
+		document.querySelectorAll('#word-count .wordcount__btn')
+	);
 	var toast = document.getElementById('toast');
+
+	/* Entropy per word comes from the list actually loaded, never a literal, so
+	   trimming or extending words.js cannot make the label lie. */
+	var BITS_PER_WORD = WORDS.length ? Math.log(WORDS.length) / Math.LN2 : 0;
 
 	function entropyBits(charsetLength, chars) {
 		return Math.round(chars * Math.log(charsetLength) / Math.LN2);
@@ -156,12 +218,34 @@
 				entropyBits(SETS[key].length, length) + ' bits';
 		});
 		Object.keys(HEX).forEach(function (key) {
-			/* HEX[key] is a byte count: hex output is 2 chars per byte, 8 bits of
-			   entropy per byte, and is unaffected by the length control. */
+			/* HEX[key] is a byte count: two characters and eight bits of entropy per
+			   byte. These rows ignore the length control. */
 			entropyFields[key].textContent = (HEX[key] * 2) + ' chars · ' + (HEX[key] * 8) + ' bits';
 		});
+		if (WORDS.length) {
+			/* Floored, so the label never overstates strength. The character count is
+			   whatever the drawn words add up to, so it is measured not predicted. */
+			var chars = outputs[WORDS_KEY].textContent.length;
+			entropyFields[WORDS_KEY].textContent = wordCount + ' words \u00b7 ' +
+				Math.floor(wordCount * BITS_PER_WORD) + ' bits' +
+				(chars ? ' \u00b7 ' + chars + ' chars' : '');
+		}
 		lengthMeta.textContent = length + ' chars · ~' +
 			entropyBits(SETS.alphaNumericSymbols.length, length) + ' bits';
+	}
+
+	function renderWordCountControls() {
+		wordCountButtons.forEach(function (button) {
+			var active = Number(button.dataset.words) === wordCount;
+			button.classList.toggle('is-active', active);
+			button.setAttribute('aria-pressed', active ? 'true' : 'false');
+		});
+	}
+
+	function renderPassphrase() {
+		if (!WORDS.length) { return; }
+		setOutput(WORDS_KEY, generatePassphrase(wordCount));
+		renderEntropy();
 	}
 
 	function renderLengthControls() {
@@ -181,6 +265,7 @@
 		Object.keys(HEX).forEach(function (key) {
 			setOutput(key, generateHex(HEX[key]));
 		});
+		renderPassphrase();
 	}
 
 	/* -------------------------------------------------------------- copying */
@@ -242,6 +327,17 @@
 		showToast('New passwords generated');
 	});
 
+	/* Clicking the active count is a redraw: the phrase is replaced either way. */
+	wordCountButtons.forEach(function (button) {
+		button.addEventListener('click', function () {
+			var next = clampWords(button.dataset.words);
+			wordCount = next;
+			renderWordCountControls();
+			renderPassphrase();
+			rememberWords();
+		});
+	});
+
 	function onLengthChanged(next) {
 		length = clampLength(next);
 		renderLengthControls();
@@ -252,15 +348,15 @@
 	rangeInput.addEventListener('input', function () { onLengthChanged(rangeInput.value); });
 	numberInput.addEventListener('change', function () { onLengthChanged(numberInput.value); });
 	numberInput.addEventListener('input', function () {
-		/* Live-sync while typing, but only once the value is valid so a half-typed
-		   "1" does not clamp to 8 mid-keystroke. */
+		/* Live-sync while typing, but only once the value is valid, so a half-typed
+		   number is not clamped mid-keystroke. */
 		var n = Number(numberInput.value);
 		if (numberInput.value !== '' && n >= MIN_LENGTH) { onLengthChanged(n); }
 	});
 	numberInput.addEventListener('blur', function () { renderLengthControls(); });
 
-	/* Space regenerates everything, R regenerates the length-driven rows. Ignore
-	   both while a control has focus, where Space/keys already have a meaning. */
+	/* Space regenerates everything, R regenerates the parameter-driven rows.
+	   Both are ignored while a form control or button has the focus. */
 	document.addEventListener('keydown', function (event) {
 		if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) { return; }
 		var tag = event.target && event.target.tagName;
@@ -272,13 +368,82 @@
 		} else if (event.key === 'r' || event.key === 'R') {
 			event.preventDefault();
 			generateLengthDriven();
+			renderPassphrase();
 			showToast('Regenerated');
 		}
 	});
 
+	/* ---------------------------------------------------------------- themes */
+
+	var themeButtons = Array.prototype.slice.call(document.querySelectorAll('.theme-swatch'));
+
+	function storedTheme() {
+		try { return window.localStorage.getItem(THEME_STORAGE_KEY); } catch (e) { return null; }
+	}
+
+	/* While nothing is stored, the OS colour scheme decides. */
+	function systemTheme() {
+		return window.matchMedia && window.matchMedia(LIGHT_SCHEME_QUERY).matches ? 'light' : 'amber';
+	}
+
+	function currentTheme() {
+		var stored = storedTheme();
+		if (THEMES.indexOf(stored) !== -1) { return stored; }
+		var attr = document.documentElement.getAttribute('data-theme');
+		if (THEMES.indexOf(attr) !== -1) { return attr; }
+		return systemTheme();
+	}
+
+	/* True while the user has not picked a theme, i.e. the OS still decides. */
+	function followingSystem() {
+		return THEMES.indexOf(storedTheme()) === -1;
+	}
+
+	function applyTheme(theme, remember) {
+		document.documentElement.setAttribute('data-theme', theme);
+		themeButtons.forEach(function (button) {
+			var active = button.dataset.theme === theme;
+			button.classList.toggle('is-active', active);
+			button.setAttribute('aria-pressed', active ? 'true' : 'false');
+		});
+		if (remember) {
+			try { window.localStorage.setItem(THEME_STORAGE_KEY, theme); } catch (e) { /* ignore */ }
+		}
+	}
+
+	themeButtons.forEach(function (button) {
+		button.addEventListener('click', function () {
+			applyTheme(button.dataset.theme, true);
+		});
+	});
+
+	applyTheme(currentTheme(), false);
+
+	/* Keep tracking the OS light/dark setting until a swatch is clicked; after a
+	   theme is stored that choice wins for good. */
+	if (window.matchMedia) {
+		var lightScheme = window.matchMedia(LIGHT_SCHEME_QUERY);
+		var onSchemeChange = function () {
+			if (followingSystem()) { applyTheme(systemTheme(), false); }
+		};
+		if (lightScheme.addEventListener) { lightScheme.addEventListener('change', onSchemeChange); }
+		else if (lightScheme.addListener) { lightScheme.addListener(onSchemeChange); }
+	}
+
 	/* ----------------------------------------------------------------- boot */
 
+	if (WORDS.length) {
+		document.getElementById('passphrase-set').textContent =
+			'EFF word list \u00b7 ' + WORDS.length.toLocaleString('en-US') + ' words \u00b7 ' +
+			BITS_PER_WORD.toFixed(1) + ' bits each \u00b7 lowercase, hyphenated';
+	} else {
+		outputs[WORDS_KEY].textContent = 'Word list unavailable (words.js failed to load).';
+		wordCountGroup.hidden = true;
+	}
+
 	renderLengthControls();
+	renderWordCountControls();
 	rememberLength();
+	rememberWords();
 	generateAll();
 }());
