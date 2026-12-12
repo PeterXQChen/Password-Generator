@@ -532,6 +532,24 @@ body {
 }
 
 .foot p { margin: 0; font-size: .76rem; color: var(--muted); }
+.foot p + p { margin-top: 6px; }
+
+.foot__link {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--muted);
+	text-decoration: none;
+	transition: color .15s ease;
+}
+
+.foot__link:hover,
+.foot__link:focus-visible {
+	color: var(--amber);
+	text-decoration: underline;
+}
+
+.icon--github { width: 14px; height: 14px; }
 
 kbd {
 	padding: 1px 6px;
