@@ -532,7 +532,7 @@ body {
 }
 
 .foot p { margin: 0; font-size: .76rem; color: var(--muted); }
-.foot p + p { margin-top: 6px; }
+.foot p + p { margin-top: 12px; }
 
 .foot__link {
 	display: inline-flex;
