@@ -25,6 +25,12 @@
 
 	/* Fixed-length rows; the values are byte counts. */
 	var HEX = { hex32: 16, hex64: 32, hex128: 64 };
+	var HEX_KEYS = Object.keys(HEX);
+	var HEX_ENTROPY = {};
+	var HEX_CHARACTERS = new Array(256);
+	for (var hexByte = 0; hexByte < 256; hexByte++) {
+		HEX_CHARACTERS[hexByte] = (hexByte < 16 ? '0' : '') + hexByte.toString(16);
+	}
 
 	/* Passphrase word list, served by words.js. Word count is independent of the
 	   character-length slider. */
@@ -38,6 +44,13 @@
 
 	var LENGTH_KEYS = ['alphaNumericAmbiguous', 'alphaNumericSymbols', 'alphaNumeric'];
 	var ALL_KEYS = LENGTH_KEYS.concat(['hex32', 'hex64', 'hex128', WORDS_KEY]);
+	var CHARSET_BITS = {};
+	LENGTH_KEYS.forEach(function (key) {
+		CHARSET_BITS[key] = Math.log(SETS[key].length) / Math.LN2;
+	});
+	HEX_KEYS.forEach(function (key) {
+		HEX_ENTROPY[key] = (HEX[key] * 2) + ' chars · ' + (HEX[key] * 8) + ' bits';
+	});
 
 	if (!window.crypto || !window.crypto.getRandomValues) {
 		document.getElementById('length-meta').textContent =
@@ -89,7 +102,7 @@
 		window.crypto.getRandomValues(bytes);
 		var out = new Array(byteCount);
 		for (var i = 0; i < byteCount; i++) {
-			out[i] = (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+			out[i] = HEX_CHARACTERS[bytes[i]];
 		}
 		return out.join('');
 	}
@@ -169,12 +182,10 @@
 
 	function rememberLength() {
 		try { window.localStorage.setItem(STORAGE_KEY, String(length)); } catch (e) { /* ignore */ }
-		shareUrl();
 	}
 
 	function rememberWords() {
 		try { window.localStorage.setItem(WORD_STORAGE_KEY, String(wordCount)); } catch (e) { /* ignore */ }
-		shareUrl();
 	}
 
 	/* -------------------------------------------------------------- rendering */
@@ -185,6 +196,9 @@
 		outputs[key] = document.getElementById('out-' + key);
 		entropyFields[key] = document.querySelector('[data-entropy="' + key + '"]');
 	});
+	HEX_KEYS.forEach(function (key) {
+		entropyFields[key].textContent = HEX_ENTROPY[key];
+	});
 
 	var rangeInput = document.getElementById('length-range');
 	var numberInput = document.getElementById('length-number');
@@ -194,44 +208,50 @@
 		document.querySelectorAll('#word-count .wordcount__btn')
 	);
 	var toast = document.getElementById('toast');
+	var pendingFlashes = [];
+	var flashFrame = null;
 
 	/* Entropy per word comes from the list actually loaded, never a literal, so
 	   trimming or extending words.js cannot make the label lie. */
 	var BITS_PER_WORD = WORDS.length ? Math.log(WORDS.length) / Math.LN2 : 0;
 
-	function entropyBits(charsetLength, chars) {
-		return Math.round(chars * Math.log(charsetLength) / Math.LN2);
+	function setText(el, value) {
+		if (el.textContent !== value) { el.textContent = value; }
 	}
 
 	function setOutput(key, value) {
 		var el = outputs[key];
 		if (el.textContent === value) { return; }
 		el.textContent = value;
-		/* Re-trigger the entrance animation without forcing a reflow read. */
+		/* Batch entrance animations into one frame without forcing a reflow read. */
 		el.classList.remove('value--flash');
-		window.requestAnimationFrame(function () { el.classList.add('value--flash'); });
+		if (pendingFlashes.indexOf(el) === -1) { pendingFlashes.push(el); }
+		if (flashFrame === null) {
+			flashFrame = window.requestAnimationFrame(function () {
+				pendingFlashes.forEach(function (pending) {
+					pending.classList.add('value--flash');
+				});
+				pendingFlashes = [];
+				flashFrame = null;
+			});
+		}
 	}
 
 	function renderEntropy() {
 		LENGTH_KEYS.forEach(function (key) {
-			entropyFields[key].textContent = length + ' chars · ' +
-				entropyBits(SETS[key].length, length) + ' bits';
-		});
-		Object.keys(HEX).forEach(function (key) {
-			/* HEX[key] is a byte count: two characters and eight bits of entropy per
-			   byte. These rows ignore the length control. */
-			entropyFields[key].textContent = (HEX[key] * 2) + ' chars · ' + (HEX[key] * 8) + ' bits';
+			setText(entropyFields[key], length + ' chars · ' +
+				Math.round(length * CHARSET_BITS[key]) + ' bits');
 		});
 		if (WORDS.length) {
 			/* Floored, so the label never overstates strength. The character count is
 			   whatever the drawn words add up to, so it is measured not predicted. */
 			var chars = outputs[WORDS_KEY].textContent.length;
-			entropyFields[WORDS_KEY].textContent = wordCount + ' words \u00b7 ' +
+			setText(entropyFields[WORDS_KEY], wordCount + ' words \u00b7 ' +
 				Math.floor(wordCount * BITS_PER_WORD) + ' bits' +
-				(chars ? ' \u00b7 ' + chars + ' chars' : '');
+				(chars ? ' \u00b7 ' + chars + ' chars' : ''));
 		}
-		lengthMeta.textContent = length + ' chars · ~' +
-			entropyBits(SETS.alphaNumericSymbols.length, length) + ' bits';
+		setText(lengthMeta, length + ' chars · ~' +
+			Math.round(length * CHARSET_BITS.alphaNumericSymbols) + ' bits');
 	}
 
 	function renderWordCountControls() {
@@ -245,7 +265,6 @@
 	function renderPassphrase() {
 		if (!WORDS.length) { return; }
 		setOutput(WORDS_KEY, generatePassphrase(wordCount));
-		renderEntropy();
 	}
 
 	function renderLengthControls() {
@@ -257,15 +276,21 @@
 		LENGTH_KEYS.forEach(function (key) {
 			setOutput(key, generateFromSet(SETS[key], length));
 		});
+	}
+
+	function generateParameterDriven() {
+		generateLengthDriven();
+		renderPassphrase();
 		renderEntropy();
 	}
 
 	function generateAll() {
 		generateLengthDriven();
-		Object.keys(HEX).forEach(function (key) {
+		HEX_KEYS.forEach(function (key) {
 			setOutput(key, generateHex(HEX[key]));
 		});
 		renderPassphrase();
+		renderEntropy();
 	}
 
 	/* -------------------------------------------------------------- copying */
@@ -334,7 +359,9 @@
 			wordCount = next;
 			renderWordCountControls();
 			renderPassphrase();
+			renderEntropy();
 			rememberWords();
+			shareUrl();
 		});
 	});
 
@@ -342,7 +369,9 @@
 		length = clampLength(next);
 		renderLengthControls();
 		generateLengthDriven();
+		renderEntropy();
 		rememberLength();
+		shareUrl();
 	}
 
 	rangeInput.addEventListener('input', function () { onLengthChanged(rangeInput.value); });
@@ -367,8 +396,7 @@
 			showToast('New passwords generated');
 		} else if (event.key === 'r' || event.key === 'R') {
 			event.preventDefault();
-			generateLengthDriven();
-			renderPassphrase();
+			generateParameterDriven();
 			showToast('Regenerated');
 		}
 	});
@@ -445,5 +473,6 @@
 	renderWordCountControls();
 	rememberLength();
 	rememberWords();
+	shareUrl();
 	generateAll();
 }());

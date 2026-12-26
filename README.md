@@ -8,7 +8,9 @@ leaves the browser.
 Every draw uses rejection sampling rather than a plain modulo, so no character,
 byte or word is more likely than its neighbours. Random 32-bit words come from a
 pooled buffer, which keeps a 256-character password at one CSPRNG call instead
-of 256.
+of 256. Hex conversion and entropy labels are precomputed, redundant DOM writes
+are skipped, and output animations are batched into one animation frame per
+update. Startup also updates the share URL only once.
 
 ## Outputs
 
